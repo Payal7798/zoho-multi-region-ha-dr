@@ -1,3 +1,4 @@
+import hashlib
 import os
 import sys
 
@@ -7,12 +8,13 @@ from botocore.exceptions import BotoCoreError, ClientError
 from dotenv import load_dotenv
 
 
-# Load configuration from the project's .env file.
+# Load environment variables from the project's .env file.
 load_dotenv()
 
 ACCESS_KEY = os.getenv("MINIO_ROOT_USER")
 SECRET_KEY = os.getenv("MINIO_ROOT_PASSWORD")
 
+# MinIO endpoints for the two simulated regions.
 SOURCE_ENDPOINT = "http://localhost:9000"
 DESTINATION_ENDPOINT = "http://localhost:9010"
 
@@ -36,7 +38,12 @@ def create_s3_client(endpoint_url):
 
 
 def get_etag(s3_client, bucket, object_key):
-    """Return an object's ETag, or None if the object does not exist."""
+    """
+    Return an object's ETag, or None if the object does not exist.
+
+    Other errors, such as authentication failures and server errors,
+    are raised instead of being incorrectly treated as missing objects.
+    """
     try:
         response = s3_client.head_object(
             Bucket=bucket,
@@ -60,12 +67,35 @@ def get_etag(s3_client, bucket, object_key):
         ):
             return None
 
-        # Do not treat access or server errors as missing objects.
         raise
 
 
+def read_object_body(response):
+    """Read an S3 response body and always close its stream."""
+    body = response["Body"]
+
+    try:
+        return body.read()
+    finally:
+        body.close()
+
+
 def replicate_objects():
-    """Copy new or changed objects from Region A to Region B."""
+    """
+    Synchronize new or changed objects from Region A to Region B.
+
+    Returns:
+        True if the synchronization completes without reported failures.
+        False if a connection, API, or object-copy error occurs.
+    """
+    if not ACCESS_KEY or not SECRET_KEY:
+        print(
+            "ERROR: MINIO_ROOT_USER or MINIO_ROOT_PASSWORD "
+            "is missing from .env",
+            file=sys.stderr,
+        )
+        return False
+
     source = create_s3_client(SOURCE_ENDPOINT)
     destination = create_s3_client(DESTINATION_ENDPOINT)
 
@@ -74,14 +104,14 @@ def replicate_objects():
     failed = 0
 
     try:
-        # Verify access to both buckets before copying.
+        # Confirm that both regions and their buckets are accessible.
         source.head_bucket(Bucket=SOURCE_BUCKET)
         destination.head_bucket(Bucket=DESTINATION_BUCKET)
 
         print("Connected to both MinIO regions.")
         print("Starting Region A -> Region B synchronization.\n")
 
-        # The paginator handles buckets containing many objects.
+        # A paginator supports buckets with more than 1,000 objects.
         paginator = source.get_paginator("list_objects_v2")
 
         for page in paginator.paginate(Bucket=SOURCE_BUCKET):
@@ -97,6 +127,7 @@ def replicate_objects():
                         object_key,
                     )
 
+                    # Skip objects whose ETags already match.
                     if destination_etag == source_etag:
                         print(f"UNCHANGED: {object_key}")
                         skipped += 1
@@ -107,27 +138,56 @@ def replicate_objects():
                     else:
                         print(f"CHANGED: {object_key}")
 
-                    # Read the source object and upload it to Region B.
-                    response = source.get_object(
+                    # Download the source object.
+                    source_response = source.get_object(
                         Bucket=SOURCE_BUCKET,
                         Key=object_key,
                     )
+                    source_data = read_object_body(source_response)
 
-                    body = response["Body"]
+                    # Calculate the SHA-256 checksum of source content.
+                    source_hash = hashlib.sha256(
+                        source_data
+                    ).hexdigest()
 
-                    try:
-                        destination.upload_fileobj(
-                            body,
-                            DESTINATION_BUCKET,
-                            object_key,
+                    # Upload the content to Region B.
+                    destination.put_object(
+                        Bucket=DESTINATION_BUCKET,
+                        Key=object_key,
+                        Body=source_data,
+                    )
+
+                    # Read the destination object back for verification.
+                    destination_response = destination.get_object(
+                        Bucket=DESTINATION_BUCKET,
+                        Key=object_key,
+                    )
+                    destination_data = read_object_body(
+                        destination_response
+                    )
+
+                    destination_hash = hashlib.sha256(
+                        destination_data
+                    ).hexdigest()
+
+                    # Do not report success if content differs.
+                    if source_hash != destination_hash:
+                        failed += 1
+                        print(
+                            "ERROR: SHA-256 verification failed "
+                            f"for {object_key}",
+                            file=sys.stderr,
                         )
-                    finally:
-                        body.close()
+                        continue
 
-                    print(f"COPIED: {object_key}")
+                    print(f"COPIED AND VERIFIED: {object_key}")
                     copied += 1
 
-                except (ClientError, BotoCoreError, OSError) as error:
+                except (
+                    ClientError,
+                    BotoCoreError,
+                    OSError,
+                ) as error:
                     failed += 1
                     print(
                         f"ERROR copying {object_key}: {error}",
@@ -135,26 +195,20 @@ def replicate_objects():
                     )
 
         print("\nSynchronization run finished.")
-        print(f"Objects copied: {copied}")
+        print(f"Objects copied and verified: {copied}")
         print(f"Objects unchanged: {skipped}")
         print(f"Objects failed: {failed}")
 
-        if failed:
-            sys.exit(1)
+        return failed == 0
 
-    except (ClientError, BotoCoreError) as error:
+    except (ClientError, BotoCoreError, OSError) as error:
         print(
             f"ERROR: Could not complete synchronization: {error}",
             file=sys.stderr,
         )
-        sys.exit(1)
+        return False
 
 
 if __name__ == "__main__":
-    if not ACCESS_KEY or not SECRET_KEY:
-        sys.exit(
-            "ERROR: MINIO_ROOT_USER or MINIO_ROOT_PASSWORD "
-            "is missing from .env"
-        )
-
-    replicate_objects()
+    if not replicate_objects():
+        sys.exit(1)

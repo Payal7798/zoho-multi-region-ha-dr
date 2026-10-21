@@ -37,3 +37,6 @@ __pycache__/
 # Local test files
 test-region-a.txt
 *.bak
+
+# Local working backups
+*.pre-worker
