@@ -47,8 +47,8 @@ The prototype consists of four Docker Compose services.
 |---|---|---|
 | Region A | Primary MinIO object store | `localhost:9000` |
 | Region B | Secondary MinIO object store | `localhost:9010` |
-| Nginx | Reverse proxy for storage requests | `localhost:8080` |
-| FastAPI | Health, recovery, and object-retrieval API | `localhost:8000` |
+| Nginx | Reverse proxy that forwards client requests to FastAPI | `localhost:8080` |
+| FastAPI | Health monitoring, recovery decisions, and application-level object retrieval with read failover | `localhost:8000` |
 
 Each MinIO region uses its own persistent Docker volume.
 
