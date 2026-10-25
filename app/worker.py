@@ -23,8 +23,9 @@ def run_worker():
                     print("Synchronization cycle completed successfully.")
                 else:
                     print(
-                        "Synchronization failed. "
-                        "Will retry in the next cycle."
+                        "Synchronization reported conflicts or errors. "
+                        "Review the output above. "
+                        "The worker will retry in the next cycle."
                     )
 
             except Exception as error:

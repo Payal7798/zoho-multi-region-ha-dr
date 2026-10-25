@@ -23,6 +23,31 @@ services:
     volumes:
       - region_b_data:/data
 
+  nginx:
+    image: nginx:1.28
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - region-a
+      - region-b
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file:
+      - .env
+    environment:
+      RUNNING_IN_DOCKER: "true"
+    ports:
+      - "8000:8000"
+    depends_on:
+      - region-a
+      - region-b
+    restart: unless-stopped
+
 volumes:
   region_a_data:
   region_b_data:

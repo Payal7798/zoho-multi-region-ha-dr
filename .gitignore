@@ -30,13 +30,11 @@ htmlcov/
 # Temporary files
 *.tmp
 *.swp
-# Python bytecode
-__pycache__/
-*.py[cod]
 
 # Local test files
 test-region-a.txt
-*.bak
 
 # Local working backups
+*.bak
 *.pre-worker
+*.damaged

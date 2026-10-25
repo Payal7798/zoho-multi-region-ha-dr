@@ -1,19 +1,27 @@
-import urllib.request
+
+import os
 import urllib.error
+import urllib.request
 
 
-# Readiness endpoints for our two simulated regions.
-REGIONS = {
-    "Region A": "http://localhost:9000/minio/health/ready",
-    "Region B": "http://localhost:9010/minio/health/ready",
-}
+# Use Docker Compose service names inside containers.
+# Use localhost and published ports when running directly on Ubuntu.
+if os.getenv("RUNNING_IN_DOCKER") == "true":
+    REGIONS = {
+        "Region A": "http://region-a:9000/minio/health/ready",
+        "Region B": "http://region-b:9000/minio/health/ready",
+    }
+else:
+    REGIONS = {
+        "Region A": "http://localhost:9000/minio/health/ready",
+        "Region B": "http://localhost:9010/minio/health/ready",
+    }
 
 TIMEOUT_SECONDS = 3
 
 
 def check_region(region_name, health_url):
     """Check whether a MinIO region is ready to serve requests."""
-
     try:
         request = urllib.request.Request(
             health_url,
@@ -28,15 +36,11 @@ def check_region(region_name, health_url):
                 print(f"HEALTHY   | {region_name} | HTTP {response.status}")
                 return True
 
-            print(
-                f"UNHEALTHY | {region_name} | HTTP {response.status}"
-            )
+            print(f"UNHEALTHY | {region_name} | HTTP {response.status}")
             return False
 
     except urllib.error.HTTPError as error:
-        print(
-            f"UNHEALTHY | {region_name} | HTTP {error.code}"
-        )
+        print(f"UNHEALTHY | {region_name} | HTTP {error.code}")
         return False
 
     except (
@@ -49,8 +53,7 @@ def check_region(region_name, health_url):
 
 
 def check_all_regions():
-    """Check every configured region and return their statuses."""
-
+    """Check every configured region and return its health status."""
     results = {}
 
     for region_name, health_url in REGIONS.items():
