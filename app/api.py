@@ -1,11 +1,29 @@
 
+import time
+
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import Response
 from botocore.exceptions import BotoCoreError, ClientError
+from prometheus_client import Counter, Histogram, make_asgi_app
+from starlette.middleware.base import BaseHTTPMiddleware
 
 from health_check import check_all_regions
 from dr_decision import decide_recovery_action
 from failover import get_object_with_failover
+
+
+# Prometheus metrics
+HTTP_REQUESTS_TOTAL = Counter(
+    "http_requests_total",
+    "Total number of HTTP requests",
+    ["method", "endpoint", "status"],
+)
+
+HTTP_REQUEST_DURATION_SECONDS = Histogram(
+    "http_request_duration_seconds",
+    "HTTP request processing duration in seconds",
+    ["method", "endpoint"],
+)
 
 
 app = FastAPI(
@@ -16,6 +34,59 @@ app = FastAPI(
     ),
     version="1.1.0",
 )
+
+
+class PrometheusMetricsMiddleware(BaseHTTPMiddleware):
+    """Measure HTTP request counts and processing duration."""
+
+    async def dispatch(self, request, call_next):
+        start_time = time.perf_counter()
+
+        try:
+            response = await call_next(request)
+        except Exception:
+            endpoint = request.url.path
+            HTTP_REQUESTS_TOTAL.labels(
+                method=request.method,
+                endpoint=endpoint,
+                status="500",
+            ).inc()
+
+            HTTP_REQUEST_DURATION_SECONDS.labels(
+                method=request.method,
+                endpoint=endpoint,
+            ).observe(time.perf_counter() - start_time)
+
+            raise
+
+        duration = time.perf_counter() - start_time
+
+        # Use the route template when available to avoid creating
+        # a separate metric label for every object key.
+        route = request.scope.get("route")
+        endpoint = getattr(route, "path", request.url.path)
+
+        HTTP_REQUESTS_TOTAL.labels(
+            method=request.method,
+            endpoint=endpoint,
+            status=str(response.status_code),
+        ).inc()
+
+        HTTP_REQUEST_DURATION_SECONDS.labels(
+            method=request.method,
+            endpoint=endpoint,
+        ).observe(duration)
+
+        return response
+
+
+app.add_middleware(PrometheusMetricsMiddleware)
+
+# Expose Prometheus metrics at /metrics.
+# Mounting a separate ASGI application keeps metrics output
+# separate from the normal JSON API responses.
+metrics_app = make_asgi_app()
+app.mount("/metrics", metrics_app)
 
 
 @app.get("/")

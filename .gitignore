@@ -38,3 +38,4 @@ test-region-a.txt
 *.bak
 *.pre-worker
 *.damaged
+app/api.py.backup

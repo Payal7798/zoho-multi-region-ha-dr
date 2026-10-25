@@ -1,6 +1,6 @@
 # Local Multi-Region Highly Available Data Platform
 
-A Docker-based prototype demonstrating multi-region object storage, health monitoring, read failover, data replication, reconciliation, and automated testing.
+A Docker-based prototype demonstrating multi-region object storage, health monitoring, read failover, data replication, reconciliation, automated testing, and application monitoring.
 
 The project simulates two independent storage regions on a single Linux machine to explore high availability and disaster recovery.
 
@@ -8,7 +8,7 @@ The project simulates two independent storage regions on a single Linux machine 
 
 Applications that depend on storage in a single region may become unavailable when that region fails. A secondary region can improve service availability, provided the application can detect failures, access the secondary region, and maintain sufficiently consistent data.
 
-This project explores these mechanisms using containerized storage services, a FastAPI application, health checks, and controlled failure experiments.
+This project explores these mechanisms using containerized storage services, a FastAPI application, health checks, replication, monitoring, and controlled failure experiments.
 
 ## 2. Objectives
 
@@ -19,6 +19,8 @@ This project explores these mechanisms using containerized storage services, a F
 - Detect conflicting objects without silently overwriting them.
 - Reconcile missing objects between regions.
 - Implement application-level read failover.
+- Collect application metrics using Prometheus.
+- Visualize request rates, latency, and server errors using Grafana.
 - Test failure scenarios using automated unit and API tests.
 - Document deployment, recovery procedures, and system limitations.
 
@@ -34,14 +36,16 @@ This project explores these mechanisms using containerized storage services, a F
 | Python | Replication, health checks, and failover logic |
 | Boto3 | Communication with S3-compatible storage |
 | Nginx | Reverse proxy and upstream routing |
+| Prometheus | Collection and storage of application metrics |
+| Grafana | Visualization and monitoring dashboards |
 | Environment variables and `.env` | Local configuration |
-| Python `unittest` and mocks | Automated testing |
+| Python pytest, unittest, and mocks | Automated testing |
 | Git | Version control |
 | GitHub Actions | Potential future automation |
 
 ## 4. Architecture
 
-The prototype consists of four Docker Compose services.
+The prototype consists of six primary Docker Compose services.
 
 | Component | Purpose | Local access |
 |---|---|---|
@@ -49,11 +53,18 @@ The prototype consists of four Docker Compose services.
 | Region B | Secondary MinIO object store | `localhost:9010` |
 | Nginx | Reverse proxy that forwards client requests to FastAPI | `localhost:8080` |
 | FastAPI | Health monitoring, recovery decisions, and application-level object retrieval with read failover | `localhost:8000` |
+| Prometheus | Collects and stores application metrics | `localhost:9090` |
+| Grafana | Visualizes metrics through monitoring dashboards | `localhost:3000` |
 
 Each MinIO region uses its own persistent Docker volume.
 
 - Region A volume: `region_a_data`
 - Region B volume: `region_b_data`
+
+The monitoring services also use persistent volumes:
+
+- Prometheus volume: `prometheus_data`
+- Grafana volume: `grafana_data`
 
 The regions use separate buckets:
 
@@ -71,6 +82,17 @@ The application selects the appropriate endpoint and bucket for the region servi
 5. The API returns the object and identifies the serving region in response headers.
 6. If retrieval fails in both regions, the API returns an error.
 
+### Monitoring Flow
+
+1. A client sends an HTTP request to the application.
+2. Nginx forwards the request to FastAPI.
+3. FastAPI processes the request and records HTTP request metrics.
+4. Prometheus periodically scrapes the metrics exposed at the API's `/metrics/` endpoint.
+5. Prometheus stores the collected time-series data.
+6. Grafana queries Prometheus and displays the metrics through the `Zoho HA-DR Monitoring` dashboard.
+
+Monitoring and failover are separate responsibilities. Prometheus collects metrics, and Grafana visualizes them; the application's failover logic handles object-read fallback.
+
 ## 5. Repository Structure
 
 ```text
@@ -85,6 +107,8 @@ zoho-ha-dr/
 │   └── worker.py
 ├── nginx/
 │   └── nginx.conf
+├── prometheus/
+│   └── prometheus.yml
 ├── tests/
 │   ├── test_api.py
 │   ├── test_dr_decision.py
@@ -126,6 +150,11 @@ The project uses environment variables to configure storage credentials and serv
 
 The `.env` file contains local configuration and credentials. It must not be committed to the Git repository.
 
+Configuration includes:
+
+- MinIO root username and password.
+- Grafana administrator password.
+
 Set restrictive file permissions:
 
 ```bash
@@ -134,7 +163,9 @@ chmod 600 .env
 
 Verify that `.env` is listed in `.gitignore`.
 
-Never publish access keys, secret keys, or other credentials in screenshots or repository files.
+Never publish access keys, passwords, secret keys, or other credentials in screenshots or repository files.
+
+The Grafana administrator password is supplied through the `GRAFANA_ADMIN_PASSWORD` environment variable. Do not hard-code the password in the README or commit it to version control.
 
 ## 8. Running the Project
 
@@ -174,6 +205,26 @@ Check regional recovery status:
 curl -i http://localhost:8000/recovery/status
 ```
 
+Check the metrics endpoint:
+
+```bash
+curl -sS http://localhost:8000/metrics/
+```
+
+Check the Prometheus service:
+
+```bash
+curl -sS http://localhost:9090/-/healthy
+```
+
+Check the Grafana service:
+
+```bash
+curl -sS http://localhost:3000/api/health
+```
+
+These checks verify service responses. A successful API health response alone does not prove that both storage regions are available.
+
 ## 9. API Endpoints
 
 The FastAPI application exposes these endpoints:
@@ -185,6 +236,7 @@ The FastAPI application exposes these endpoints:
 | GET | `/regions` | Reports regional health information |
 | GET | `/recovery/status` | Reports region availability and recovery decision |
 | GET | `/objects/{object_key}` | Retrieves an object using application-level read failover |
+| GET | `/metrics/` | Exposes application metrics for Prometheus |
 
 Interactive API documentation is available at:
 
@@ -210,7 +262,115 @@ The response includes headers identifying the storage region and bucket used to 
 - `X-Storage-Bucket`
 - `X-Object-Key`
 
-## 10. Replication and Reconciliation
+### Inspect Application Metrics
+
+```bash
+curl -sS http://localhost:8000/metrics/
+```
+
+The metrics endpoint exposes HTTP request counts and request-processing duration.
+
+The main metrics include:
+
+- `http_requests_total`
+- `http_request_duration_seconds_bucket`
+- `http_request_duration_seconds_sum`
+- `http_request_duration_seconds_count`
+
+The histogram provides the observations used to calculate request-latency percentiles in Prometheus.
+
+## 10. Monitoring and Observability
+
+The project uses Prometheus and Grafana to monitor HTTP activity in the FastAPI application.
+
+### Prometheus
+
+Prometheus collects metrics from the FastAPI application's `/metrics/` endpoint.
+
+Configuration file:
+
+`prometheus/prometheus.yml`
+
+The current configuration uses a five-second scrape interval.
+
+The scrape target is:
+
+`api:8000`
+
+The hostname `api` is the Docker Compose service name. Prometheus uses it to reach FastAPI through the Docker Compose network.
+
+Access Prometheus at:
+
+`http://localhost:9090`
+
+To inspect the health of the configured scrape target, open:
+
+`http://localhost:9090/targets`
+
+The `zoho-ha-dr-api` target should report `UP` when Prometheus can successfully scrape the application.
+
+### Grafana
+
+Grafana connects to Prometheus as its data source and displays the collected metrics in a dashboard named `Zoho HA-DR Monitoring`.
+
+Access Grafana at:
+
+`http://localhost:3000`
+
+The configured administrator username is `admin`. The administrator password is stored in the local `.env` file through `GRAFANA_ADMIN_PASSWORD`.
+
+The dashboard contains three panels.
+
+#### 1. API Requests per Second
+
+PromQL query:
+
+```promql
+sum(rate(http_requests_total{job="zoho-ha-dr-api"}[1m]))
+```
+
+This query calculates the overall HTTP request rate over a one-minute window.
+
+#### 2. API Request Latency — p95
+
+PromQL query:
+
+```promql
+histogram_quantile(
+  0.95,
+  sum by (le) (
+    rate(http_request_duration_seconds_bucket{job="zoho-ha-dr-api"}[5m])
+  )
+)
+```
+
+This query estimates the 95th-percentile request-processing duration over a five-minute window.
+
+The result indicates the latency below which approximately 95% of the observed requests fall, based on the histogram buckets.
+
+#### 3. HTTP 5xx Errors per Second
+
+PromQL query:
+
+```promql
+sum(rate(http_requests_total{job="zoho-ha-dr-api",status=~"5.."}[5m]))
+```
+
+This query calculates the rate of HTTP 5xx responses over a five-minute window.
+
+If no server errors occur during the selected interval, Grafana may show no data for this panel. That is not necessarily a monitoring failure.
+
+### Monitoring Limitations
+
+The current monitoring implementation records HTTP request counts, response status codes, and request-processing durations.
+
+It does not yet provide comprehensive storage-region metrics, replication-lag measurements, object-integrity monitoring over time, or guaranteed detection of every infrastructure failure.
+
+Monitoring does not itself execute disaster recovery, replicate missing data, or guarantee uninterrupted availability.
+
+The displayed latency values are observations from the local development environment, not production performance benchmarks.
+
+## 11. Replication and Reconciliation
 
 ### Replication
 
@@ -237,7 +397,7 @@ The `--apply` option enables copying missing objects between regions, subject to
 
 The current implementation does not provide complete concurrent-write conflict resolution or deletion propagation.
 
-## 11. Disaster-Recovery Decision Logic
+## 12. Disaster-Recovery Decision Logic
 
 The decision module evaluates the availability of the two storage regions.
 
@@ -253,7 +413,7 @@ These states distinguish normal operation from degraded operation and recovery s
 
 A recovery decision does not guarantee that all recent writes have been replicated or that every operation can be safely redirected.
 
-## 12. Application-Level Read Failover
+## 13. Application-Level Read Failover
 
 The failover module attempts to retrieve an object from an available storage region.
 
@@ -272,15 +432,15 @@ When Region A was stopped, the application successfully retrieved the same test 
 
 This demonstrates application-level read failover for an object already available in the recovery region. It does not guarantee zero data loss or complete write failover.
 
-## 13. Testing and Validation
+## 14. Testing and Validation
 
 Run the automated test suite from the project directory with the Python virtual environment activated:
 
 ```bash
-python -m unittest discover -s tests -v
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -v
 ```
 
-The current automated test suite has passed 23 tests in the development environment.
+The automated test suite has passed 23 tests in the development environment.
 
 | Test module | Tests | Purpose |
 |---|---:|---|
@@ -291,6 +451,8 @@ The current automated test suite has passed 23 tests in the development environm
 | **Total** | **23** | **Automated test suite** |
 
 The automated tests use mocked dependencies where appropriate. They validate application logic but do not independently prove that the complete system is fault-tolerant.
+
+The Prometheus metrics endpoint has also been checked, and Prometheus has successfully scraped the API target in the development environment.
 
 ### Manual Failure Experiment
 
@@ -307,8 +469,6 @@ curl -sS http://localhost:8000/recovery/status
 ```bash
 curl -i http://localhost:8000/objects/replication-verification.txt
 ```
-
-With both regions available and the object present in Region A, the application should return the object from Region A.
 
 **Step 3: Simulate Region A failure**
 
@@ -340,7 +500,7 @@ Once both regions are healthy, the expected recovery decision is `NORMAL_OPERATI
 
 This experiment demonstrates read failover for a replicated object. It does not establish zero data loss or recovery for every possible operation.
 
-## 14. Operational Safety
+## 15. Operational Safety
 
 The project uses persistent Docker volumes for storage data.
 
@@ -372,7 +532,7 @@ docker compose ps
 
 Before destructive maintenance, verify volume names and back up important data.
 
-## 15. Current Project Status
+## 16. Current Project Status
 
 The following capabilities have been implemented and tested in the development environment:
 
@@ -386,11 +546,15 @@ The following capabilities have been implemented and tested in the development e
 - Application-level read failover.
 - Automated unit and API tests.
 - Manual testing of read failover during a controlled Region A outage.
+- Prometheus metrics instrumentation for HTTP requests and request-processing duration.
+- Prometheus scraping of the FastAPI metrics endpoint.
+- Grafana integration with Prometheus.
+- A Grafana dashboard containing request-rate, p95-latency, and HTTP 5xx error panels.
 - Git-based project management.
 
 The current implementation is a local prototype. Additional distributed-system guarantees and production hardening remain future work.
 
-## 16. Limitations and Future Improvements
+## 17. Limitations and Future Improvements
 
 ### Limitations
 
@@ -403,6 +567,7 @@ The current implementation is a local prototype. Additional distributed-system g
 - A complete write-failover strategy is not implemented.
 - Nginx routing and application-level failover serve different purposes.
 - Nginx alone does not resolve differences between the two regions' bucket names.
+- The current metrics focus on HTTP activity and do not provide comprehensive storage and replication observability.
 - The prototype does not guarantee zero data loss or uninterrupted availability under every failure scenario.
 
 ### Future Improvements
@@ -410,7 +575,8 @@ The current implementation is a local prototype. Additional distributed-system g
 - Implement and test a complete write-failover strategy.
 - Define a consistent conflict-resolution policy.
 - Improve replication scheduling, retries, and recovery monitoring.
-- Add structured logging and metrics.
+- Add structured logging.
+- Expand metrics to cover storage-region health, replication success and failure, and replication lag.
 - Automate integration tests for failure and recovery scenarios.
 - Document backup and restoration procedures.
 - Introduce continuous integration through GitHub Actions.
@@ -419,6 +585,6 @@ The current implementation is a local prototype. Additional distributed-system g
 
 ## Conclusion
 
-This project demonstrates core concepts of multi-region object storage, health monitoring, data replication, disaster-recovery decisions, and application-level read failover using Docker, MinIO, Python, FastAPI, and Nginx.
+This project demonstrates core concepts of multi-region object storage, health monitoring, data replication, disaster-recovery decisions, application-level read failover, and application monitoring using Docker, MinIO, Python, FastAPI, Nginx, Prometheus, and Grafana.
 
 It provides a foundation for studying high availability and disaster recovery while documenting the limitations of a local simulation.
