@@ -1,4 +1,4 @@
-name: CI - Automated Tests
+name: CI - Tests and Deployment Validation
 
 on:
   push:
@@ -9,7 +9,7 @@ on:
       - main
 
 jobs:
-  test:
+  validate:
     runs-on: ubuntu-latest
 
     steps:
@@ -29,3 +29,15 @@ jobs:
       - name: Run automated tests
         run: |
           PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -v
+
+      - name: Validate Docker Compose configuration
+        env:
+          MINIO_ROOT_USER: ci-test-user
+          MINIO_ROOT_PASSWORD: ci-test-password-placeholder
+          GRAFANA_ADMIN_PASSWORD: ci-test-grafana-password
+        run: |
+          docker compose config --quiet
+
+      - name: Build API Docker image
+        run: |
+          docker build -t zoho-ha-dr-api:ci .
