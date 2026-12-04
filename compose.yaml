@@ -1,4 +1,3 @@
-
 services:
   region-a:
     image: quay.io/minio/minio:latest
@@ -11,6 +10,7 @@ services:
       - "9001:9001"
     volumes:
       - region_a_data:/data
+    restart: unless-stopped
 
   region-b:
     image: quay.io/minio/minio:latest
@@ -23,6 +23,7 @@ services:
       - "9011:9001"
     volumes:
       - region_b_data:/data
+    restart: unless-stopped
 
   nginx:
     image: nginx:1.28
@@ -46,6 +47,22 @@ services:
       RUNNING_IN_DOCKER: "true"
     ports:
       - "8000:8000"
+    depends_on:
+      - region-a
+      - region-b
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file:
+      - .env
+    environment:
+      RUNNING_IN_DOCKER: "true"
+      SOURCE_ENDPOINT: http://region-a:9000
+      DESTINATION_ENDPOINT: http://region-b:9000
+    command: ["python", "worker.py"]
     depends_on:
       - region-a
       - region-b

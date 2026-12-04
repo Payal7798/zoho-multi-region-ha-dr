@@ -13,8 +13,14 @@ load_dotenv()
 ACCESS_KEY = os.getenv("MINIO_ROOT_USER")
 SECRET_KEY = os.getenv("MINIO_ROOT_PASSWORD")
 
-SOURCE_ENDPOINT = "http://localhost:9000"
-DESTINATION_ENDPOINT = "http://localhost:9010"
+SOURCE_ENDPOINT = os.getenv(
+    "SOURCE_ENDPOINT",
+    "http://localhost:9000",
+)
+DESTINATION_ENDPOINT = os.getenv(
+    "DESTINATION_ENDPOINT",
+    "http://localhost:9010",
+)
 
 SOURCE_BUCKET = "region-a-data"
 DESTINATION_BUCKET = "region-b-data"
