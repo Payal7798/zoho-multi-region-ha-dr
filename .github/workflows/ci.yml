@@ -1,3 +1,4 @@
+
 name: CI - Tests and Deployment Validation
 
 on:
@@ -45,3 +46,16 @@ jobs:
       - name: Build API Docker image
         run: |
           docker build -t zoho-ha-dr-api:ci .
+
+  deploy:
+    needs: validate
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: self-hosted
+
+    steps:
+      - name: Deploy on Ubuntu host
+        run: |
+          cd ~/zoho-ha-dr
+          git pull origin main
+          docker compose up -d --build
+
