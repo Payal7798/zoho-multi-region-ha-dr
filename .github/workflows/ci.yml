@@ -29,7 +29,13 @@ jobs:
       - name: Run automated tests
         run: |
           PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -v
-
+            - name: Create CI environment file
+        run: |
+          cat > .env <<'EOF'
+          MINIO_ROOT_USER=ci-test-user
+          MINIO_ROOT_PASSWORD=ci-test-password-placeholder
+          GRAFANA_ADMIN_PASSWORD=ci-test-grafana-password
+          EOF
       - name: Validate Docker Compose configuration
         env:
           MINIO_ROOT_USER: ci-test-user
