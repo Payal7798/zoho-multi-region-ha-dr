@@ -41,7 +41,7 @@ This project explores these mechanisms using containerized storage services, a F
 | Environment variables and `.env` | Local configuration |
 | Python pytest, unittest, and mocks | Automated testing |
 | Git | Version control |
-| GitHub Actions | Potential future automation |
+| GitHub Actions | Continuous integration and automated deployment |
 
 ## 4. Architecture
 
@@ -437,7 +437,7 @@ This demonstrates application-level read failover for an object already availabl
 Run the automated test suite from the project directory with the Python virtual environment activated:
 
 ```bash
-PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -v
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 .venv/bin/python -m pytest -v
 ```
 
 The automated test suite has passed 23 tests in the development environment.
@@ -551,6 +551,10 @@ The following capabilities have been implemented and tested in the development e
 - Grafana integration with Prometheus.
 - A Grafana dashboard containing request-rate, p95-latency, and HTTP 5xx error panels.
 - Git-based project management.
+- GitHub Actions CI workflow for automated testing, Docker Compose validation, and API image building.
+- Automated deployment through a self-hosted GitHub Actions runner that updates and restarts Docker Compose services.
+
+The deployment workflow uses a self-hosted runner. It is automated Compose deployment, not a complete GitOps reconciliation system.
 
 The current implementation is a local prototype. Additional distributed-system guarantees and production hardening remain future work.
 
@@ -579,7 +583,7 @@ The current implementation is a local prototype. Additional distributed-system g
 - Expand metrics to cover storage-region health, replication success and failure, and replication lag.
 - Automate integration tests for failure and recovery scenarios.
 - Document backup and restoration procedures.
-- Introduce continuous integration through GitHub Actions.
+- Expand the existing GitHub Actions pipeline with automated integration tests and additional deployment validation.
 - Deploy the regions on separate physical machines or cloud environments.
 - Measure recovery time objective (RTO) and recovery point objective (RPO) under defined test conditions.
 
